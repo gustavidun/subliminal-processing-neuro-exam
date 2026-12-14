@@ -1,5 +1,4 @@
 # To see or not to see: Investigating Individual Differences in Subliminal Visual Processing
---
 
 This repo includes replication code for the report, *To see or not to see: Investigating Individual Differences in Subliminal Visual Processing*.
 
@@ -16,7 +15,6 @@ We conduct an experimental setup seen in [Andersen (2015)](https://doi.org/10.10
 4. Run notebooks in `nbs/` for behavioral analysis, identification of blindsight groupings, and mixed effects modelling for decoding accuracy,  
 
 ## Overview
---
 
 ### Scripts
 
@@ -33,14 +31,12 @@ We conduct an experimental setup seen in [Andersen (2015)](https://doi.org/10.10
 * `09_erf_stats.py`
 
 ### Notebooks
----
 
 `nbs/` includes R and Jupyter notebooks for behavioral analysis, identification of blindsight groupings, and mixed effects modelling for decoding accuracy.
 
 All mixed effects modelling is conducted with R. 
 
 ### Experiment
----
 
 `experiment/` contains code for running the experiment and exporting behavioral data.
 
