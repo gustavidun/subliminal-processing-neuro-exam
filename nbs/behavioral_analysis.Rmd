@@ -1,0 +1,67 @@
+---
+title: "behavioral_analysis"
+output: html_document
+date: "2026-12-09"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+install.packages("lmerTest")
+install.packages("tidyverse")
+install.packages("emmeans")
+
+library(emmeans)
+library(lmerTest)
+library(tidyverse)
+```
+
+
+
+```{r import data}
+df <- read_csv("/work/group4/derivatives/blindsight_groups.csv")
+```
+
+We fit a binomial model for each pas and apply holms correction
+
+```{r models}
+
+pas_scores <- 1:4
+results_list <- vector("list", length(pas_scores))
+
+for (i in seq_along(pas_scores)) {
+  p <- pas_scores[i]
+  c_col <- paste0("n_correct_pas", p)
+  n_col <- paste0("n_trials_pas", p)
+
+  sub <- df[!is.na(df[[n_col]]) & df[[n_col]] > 0, ]
+
+  lhs <- sprintf("cbind(%s, %s - %s)", c_col, n_col, c_col)
+  f_full <- as.formula(paste(lhs, "~ blindsight + (1 | subject)"))
+  f_null <- as.formula(paste(lhs, "~ 1 + (1 | subject)"))
+
+  m_full <- glmer(f_full, data = sub, family = binomial)
+  m_null <- glmer(f_null, data = sub, family = binomial)
+  lrt <- anova(m_null, m_full)
+
+  emm <- emmeans(m_full, revpairwise ~ blindsight, type = "response")
+  probs <- as.data.frame(emm$emmeans)
+  contrast <- as.data.frame(emm$contrasts)
+
+  results_list[[i]] <- data.frame(
+    pas = paste0("pas", p),
+    prob_false = probs$prob[!as.logical(probs$blindsight)],
+    prob_true = probs$prob[as.logical(probs$blindsight)],
+    odds_ratio = contrast$odds.ratio[1],
+    LRT = lrt$Chisq[2],
+    p_raw = lrt$`Pr(>Chisq)`[2],
+    singular = isSingular(m_full)
+  )
+}
+
+results <- do.call(rbind, results_list)
+results$p_holm <- p.adjust(results$p_raw, method = "holm")
+results
+
+```
+

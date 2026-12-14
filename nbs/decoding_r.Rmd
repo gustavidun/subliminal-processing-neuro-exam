@@ -1,0 +1,249 @@
+---
+title: "Neuro modelling"
+output: html_notebook
+---
+
+```{r}
+install.packages("lmerTest")
+install.packages("tidyverse")
+install.packages("emmeans")
+install.packages("patchwork")
+install.packages("pbkrtest")
+
+library(lmerTest)
+library(tidyverse)
+library(emmeans)
+library(patchwork)
+library(pbkrtest)
+```
+
+```{r}
+df <- read_csv("/work/group4/derivatives/decoding_accuracy_time_range.csv")
+```
+```{r}
+h1_model <- lmer(logit_accuracy ~ contrast + lobe + time + (1 | subject), data = df)
+
+emmip(h1_model, lobe ~ time, CIs = TRUE, tran = "logit", type = "response") + geom_hline(yintercept = 0.5, linetype = "dashed", color = "black", linewidth = 0.7)
+
+emm_grid <- emmeans(h1_model, specs = ~ lobe * time, tran = "logit")
+
+summary(emm_grid, type = "response")
+
+pairs(emm_grid)
+```
+```{r}
+full_model <- lmer(logit_accuracy ~ blindsight * (contrast + time + lobe) + (1 | subject), data = df)
+
+summary(full_model)
+```
+
+```{r fig.width=8, fig.height=7}
+marginal_plot <- emmip(full_model, lobe ~ blindsight | time * contrast, 
+      at = list(time = c("VAN", "P3a")), 
+      CIs = TRUE) +
+  facet_grid(time ~ contrast)
+marginal_plot
+```
+
+```{r}
+full_model_contrast <- lmer(logit_accuracy_contrast ~ blindsight * (contrast + time + lobe) + (1 | subject), data = df)
+
+summary(full_model_contrast)
+
+```
+```{r fig.width=10, fig.height=5}
+marginal_plot_contrast <- emmip(full_model_contrast, lobe ~ blindsight | time * contrast, 
+      at = list(time = c("VAN", "P3a")), 
+      CIs = TRUE) +
+  facet_grid(time ~ contrast)
+
+```
+
+```{r fig.width=10, fig.height=5}
+emmip(full_model_contrast, lobe ~ blindsight | contrast, 
+      at = list(time = "P3a"), 
+      CIs = TRUE)
+```
+```{r fig.width=10, fig.height=5}
+library(emmeans)
+library(ggplot2)
+library(patchwork)
+
+emm_full <- emmeans(full_model, ~ lobe * blindsight * time * contrast, 
+                    at = list(time = c("VAN", "P3a")))
+
+emm_contrast <- emmeans(full_model_contrast, ~ lobe * blindsight * time * contrast, 
+                        at = list(time = c("VAN", "P3a")))
+
+emm_full <- update(emm_full, tran = "logit")
+emm_contrast <- update(emm_contrast, tran = "logit")
+
+marginal_plot <- emmip(emm_full, lobe ~ blindsight | time * contrast, 
+                       CIs = TRUE, type = "response") +
+  facet_grid(time ~ contrast)
+
+marginal_plot_contrast <- emmip(emm_contrast, lobe ~ blindsight | time * contrast, 
+                                CIs = TRUE, type = "response") +
+  facet_grid(time ~ contrast)
+
+theme_fixes <- theme(
+  axis.text.x = element_text(angle = 45, hjust = 1, size = 8),
+  strip.text.x = element_text(size = 7), 
+  legend.position = "bottom" 
+)
+
+library(scales)
+
+shared_layers <- list(
+  geom_hline(yintercept = 0.5, linetype = "dashed", color = "black", linewidth = 0.7),
+  coord_cartesian(ylim = c(0.47, 0.6)), 
+  scale_y_continuous(
+    breaks = seq(0.40, 0.65, by = 0.05),     
+    labels = label_number(accuracy = 0.01)   
+  )
+)
+
+marginal_plot_fixed <- marginal_plot + 
+  theme_fixes + 
+  labs(x = "Blindsight", y = "Prediction", title = "(a)") + 
+  shared_layers
+
+marginal_plot_contrast_fixed <- marginal_plot_contrast + 
+  theme_fixes + 
+  labs(x = "Blindsight", y = NULL, title = "(b)") + 
+  shared_layers
+
+final_plot <- marginal_plot_fixed + marginal_plot_contrast_fixed + 
+  plot_layout(guides = "collect") & 
+  theme(
+    legend.position = "bottom", 
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 8),
+    strip.text.x = element_text(size = 7),
+    plot.title = element_text(face = "bold", hjust = 0.5, size = 15)
+  )
+
+final_plot
+```
+```{r}
+library(emmeans)
+library(dplyr)
+
+# 1. Calculate EMMs, filtering both time and lobe upfront
+emm <- emmeans(
+  full_model,
+  ~ blindsight | lobe * time * contrast,
+  at = list(
+    time = c("VAN", "P3a"),
+    lobe = c("Frontal", "Occipital", "Parietal", "Temporal")
+  )
+)
+
+# 2. Pairwise contrasts
+blindsight_diffs <- pairs(emm, reverse = TRUE)
+
+# 3. Get significance (CIs + t/z-ratios + p-values)
+# by = NULL treats all plotted lobe * time * contrast cells as one family for p-value adjustment
+df_sig <- summary(
+  blindsight_diffs,
+  by = NULL,
+  infer = c(TRUE, TRUE),
+  adjust = "fdr"
+) %>%
+  as.data.frame()
+
+# Fix duplicate "contrast" column name (pairwise comparison vs. your model predictor)
+colnames(df_sig)[1] <- "blindsight_comparison"
+
+# 4. Get effect sizes (Cohen's d)
+# Option A: If full_model is a mixed model (lmer / lmerTest) — uses total SD across all variance components
+total_sd <- sqrt(sum(as.data.frame(VarCorr(full_model))$vcov))
+
+df_eff <- eff_size(
+  emm,
+  sigma = total_sd,
+  edf = df.residual(full_model),
+  method = "revpairwise" # matches reverse = TRUE above; use "pairwise" if you omit reverse = TRUE
+) %>%
+  as.data.frame()
+
+colnames(df_eff)[1] <- "blindsight_comparison"
+
+df_eff <- df_eff %>%
+  select(
+    blindsight_comparison, lobe, time, contrast,
+    cohens_d = effect.size,
+    d_SE = SE,
+    d_lower.CL = lower.CL,
+    d_upper.CL = upper.CL
+  )
+
+# 5. Combine into one reporting & plotting data frame
+df_results <- left_join(
+  df_sig,
+  df_eff,
+  by = c("blindsight_comparison", "lobe", "time", "contrast")
+)
+
+print(df_results)
+
+```
+```{r}
+# 1. Calculate EMMs, filtering both time and lobe upfront
+emm <- emmeans(
+  full_model_contrast,
+  ~ blindsight | lobe * time * contrast,
+  at = list(
+    time = c("VAN", "P3a"),
+    lobe = c("Frontal", "Occipital", "Parietal", "Temporal")
+  )
+)
+
+# 2. Pairwise contrasts
+blindsight_diffs <- pairs(emm, reverse = TRUE)
+
+# 3. Get significance (CIs + t/z-ratios + p-values)
+# by = NULL treats all plotted lobe * time * contrast cells as one family for p-value adjustment
+df_sig <- summary(
+  blindsight_diffs,
+  by = NULL,
+  infer = c(TRUE, TRUE),
+  adjust = "fdr"
+) %>%
+  as.data.frame()
+
+# Fix duplicate "contrast" column name (pairwise comparison vs. your model predictor)
+colnames(df_sig)[1] <- "blindsight_comparison"
+
+# 4. Get effect sizes (Cohen's d)
+# Option A: If full_model is a mixed model (lmer / lmerTest) — uses total SD across all variance components
+total_sd <- sqrt(sum(as.data.frame(VarCorr(full_model))$vcov))
+
+df_eff <- eff_size(
+  emm,
+  sigma = total_sd,
+  edf = df.residual(full_model),
+  method = "revpairwise" # matches reverse = TRUE above; use "pairwise" if you omit reverse = TRUE
+) %>%
+  as.data.frame()
+
+colnames(df_eff)[1] <- "blindsight_comparison"
+
+df_eff <- df_eff %>%
+  select(
+    blindsight_comparison, lobe, time, contrast,
+    cohens_d = effect.size,
+    d_SE = SE,
+    d_lower.CL = lower.CL,
+    d_upper.CL = upper.CL
+  )
+
+# 5. Combine into one reporting & plotting data frame
+df_results <- left_join(
+  df_sig,
+  df_eff,
+  by = c("blindsight_comparison", "lobe", "time", "contrast")
+)
+
+print(df_results)
+
+```
